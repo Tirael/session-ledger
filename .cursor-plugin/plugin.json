@@ -1,8 +1,8 @@
 {
   "name": "session-ledger",
   "displayName": "Session Ledger",
-  "version": "0.1.6",
-  "description": "Append a host-agnostic YAML ledger entry after each agent turn: timestamp, T0 + offset, duration, tokens, request, models, chosen variant, and cost.",
+  "version": "0.2.0",
+  "description": "Append a host-agnostic, project-scoped YAML ledger entry after each agent turn: project root, session id, timestamp, T0 + offset, duration, tokens, models, and cost.",
   "author": {
     "name": "Georgiy Zhuykov"
   },
@@ -15,6 +15,7 @@
     "t0",
     "tokens",
     "session",
+    "project-scope",
     "worklog",
     "agent-skills"
   ]

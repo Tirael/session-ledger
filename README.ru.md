@@ -36,11 +36,15 @@ Agent Skills загружаются по требованию. Чтобы пис
 
 ## Что пишется в лог
 
-Файл дня в корне проекта:
+Файл дня — **только** в корне **этого** git/workspace-проекта:
 
 ```text
-session-ledger/YYYY-MM-DD.yaml
+<project_root>/session-ledger/YYYY-MM-DD.yaml
 ```
+
+`<project_root>` = `git rev-parse --show-toplevel` от `cwd`/workspace чата.
+Параллельные сессии в других репозиториях не должны писать сюда —
+см. `skills/session-ledger/references/project-scope.md`.
 
 Обязательные поля записи:
 
@@ -48,6 +52,8 @@ session-ledger/YYYY-MM-DD.yaml
 | --- | --- |
 | `id` | Уникальный id записи (UTC stamp + suffix) |
 | `session_id` | Стабильный id беседы/сессии |
+| `project.name` | Basename корня проекта |
+| `project.root` | Абсолютный корень проекта для этого файла |
 | `timestamp` | Когда ход завершился (с часовым поясом) |
 | `since_t0` | Смещение старта хода от старта сессии, напр. `T0 + 35m12s` |
 | `duration_sec` | Длительность хода в секундах или `null` |
@@ -60,7 +66,8 @@ session-ledger/YYYY-MM-DD.yaml
 | `cost.usd` | Стоимость, если известна, иначе `null` |
 | `outcome` | Краткий итог |
 
-Опционально: `session_started_at`, `host`, `model_variant`, `tokens.cache_read`, `tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
+Опционально: `session_started_at`, `project.remote`, `host`, `model_variant`,
+`tokens.cache_read`, `tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
 
 Стоимость **по ходу** — из `usage.cost` (или `total_cost` generation), не из
 `/activity` (там дневные агрегаты). Management key и хранение в `.env`:
@@ -75,9 +82,11 @@ session-ledger/YYYY-MM-DD.yaml
 ## Заметки по дизайну
 
 - **YAML** — удобно фильтровать/сортировать по модели, таймлайну, длительности, токенам и стоимости.
-- Файлы за день **только дополняются** в `session-ledger/` — без привязки к IDE.
+- Файлы за день **только дополняются** в `session-ledger/` **своего** репо.
+- **Изоляция проектов**: у каждой записи обязателен `project`; чужие репо — в свои файлы.
+- `session_id` различает беседы **внутри** одного проекта, не между репозиториями.
 - `since_t0` = смещение старта хода от `T0`; `duration_sec` = длина этого хода.
-- `session_id` позволяет различать несколько бесед в одном файле дня.
+- Схема `2` требует `project` (legacy `1` — без него).
 
 ## Приватность
 

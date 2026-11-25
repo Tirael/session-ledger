@@ -40,11 +40,15 @@ model to remember, add a host rule or hook. See
 
 ## What gets logged
 
-Each day file lives at (project root):
+Each day file lives under **that project’s git/workspace root** only:
 
 ```text
-session-ledger/YYYY-MM-DD.yaml
+<project_root>/session-ledger/YYYY-MM-DD.yaml
 ```
+
+Resolve `<project_root>` with `git rev-parse --show-toplevel` from the chat’s
+workspace/`cwd`. Parallel sessions in other repos must not share this file —
+see `skills/session-ledger/references/project-scope.md`.
 
 Required fields per entry:
 
@@ -52,6 +56,8 @@ Required fields per entry:
 | --- | --- |
 | `id` | Unique entry id (UTC stamp + suffix) |
 | `session_id` | Stable conversation/session id |
+| `project.name` | Basename of the project root |
+| `project.root` | Absolute project root used for the day file |
 | `timestamp` | When the turn finished (with timezone offset) |
 | `since_t0` | Offset of this turn's start from session start, e.g. `T0 + 35m12s` |
 | `duration_sec` | Wall-clock turn length in seconds, or `null` |
@@ -64,8 +70,8 @@ Required fields per entry:
 | `cost.usd` | Spend if known, otherwise `null` |
 | `outcome` | Short result summary |
 
-Optional: `session_started_at`, `host`, `model_variant`, `tokens.cache_read`,
-`tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
+Optional: `session_started_at`, `project.remote`, `host`, `model_variant`,
+`tokens.cache_read`, `tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
 
 Prefer provider-billed **per-turn** cost (OpenRouter `usage.cost` / generation
 `total_cost`), not `/activity` aggregates. Management key setup and `.env`
@@ -76,10 +82,11 @@ See `skills/session-ledger/assets/day.example.yaml` and `skills/session-ledger/r
 ## Design notes
 
 - **YAML** so you can filter/sort by model, timeline, duration, tokens, and cost.
-- **Append-only** daily files under `session-ledger/` — not tied to one IDE.
-- Structured turn metadata: models, variant, `since_t0`, duration, tokens, cost.
+- **Append-only** daily files under each repo’s own `session-ledger/`.
+- **Project-scoped**: one ledger per git/workspace root; `project` on every entry.
+- `session_id` separates conversations **inside** one project, not across repos.
 - `since_t0` = offset of the turn start from `T0`; `duration_sec` = length of this turn.
-- `session_id` keeps multiple conversations in one day file distinguishable.
+- Schema version `2` requires `project` (legacy `1` files omit it).
 
 ## Privacy
 

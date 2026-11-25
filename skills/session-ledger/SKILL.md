@@ -1,12 +1,13 @@
 ---
 name: session-ledger
 description: >-
-  Maintain a local YAML session ledger across any coding agent (Cursor,
-  Claude Code, Codex, Gemini CLI, and others). When active, append one
-  structured entry after each user turn with timestamp, session id, user
-  request, requested model, chosen response variant, cost, used model,
-  duration, input/output token counts, and position on the session timeline
-  as "T0 + …". Use at the end of each turn or when the user asks to log work.
+  Maintain a project-scoped YAML session ledger across any coding agent
+  (Cursor, Claude Code, Codex, Gemini CLI, and others). When active, append
+  one structured entry after each user turn under that repo's
+  session-ledger/ with project root, timestamp, session id, user request,
+  models, cost, duration, tokens, and T0 timeline. Use at the end of each
+  turn or when the user asks to log work. Never mix parallel sessions from
+  different projects into one day file.
 license: MIT
 ---
 
@@ -30,18 +31,32 @@ Works with any Agent Skills–compatible host. Do not assume Cursor-only paths o
 > end-of-turn callback. For automatic logging, pair it with a host rule or
 > hook — see `references/host-hooks.md`.
 
-## Log location
+## Log location (project-scoped — mandatory)
 
-- Directory (project root, host-agnostic): `session-ledger/`
-- File per calendar day (user timezone if known, else UTC date):
-  `session-ledger/YYYY-MM-DD.yaml`
-- Create the directory and file if missing.
-- Append only — do not rewrite or reorder prior entries unless fixing a clear
-  error in the latest entry from this turn.
-- With several agents writing at once, append under a file lock or use one file
-  per session to avoid interleaved YAML.
-- Do **not** write under `.cursor/` or other product-specific folders unless the
-  user explicitly asks for a different path.
+Parallel sessions in **different projects must not share one ledger**.
+
+1. Resolve **this turn’s project root** (see `references/project-scope.md`):
+   - From the workspace / `cwd` for this chat (not `$HOME`, not a sibling repo).
+   - `git rev-parse --show-toplevel` when inside a git work tree.
+   - In multi-root workspaces, use the root that owns this session’s files —
+     never blindly workspace folder `[0]`.
+2. Write only under that root:
+
+   ```text
+   <project_root>/session-ledger/YYYY-MM-DD.yaml
+   ```
+
+3. Create the directory and file if missing.
+4. Append only — do not rewrite or reorder prior entries unless fixing a clear
+   error in the latest entry from this turn.
+5. Before appending, verify `project.root` on the entry equals `<project_root>`
+   and `project.name` equals its basename. If not, stop and fix the path.
+6. With several agents in the **same** project, append under a file lock or use
+   one file per session to avoid interleaved YAML.
+7. Do **not** write under `.cursor/`, `$HOME/session-ledger/`, or another
+   project’s tree unless the user explicitly asks for a different path.
+8. A user-level skill install still requires per-turn root resolution — global
+   install ≠ shared log.
 
 ## Entry schema
 
@@ -49,12 +64,16 @@ Each file is a YAML document with top-level `date` and `entries` (and optional
 `schema_version`). Append one object:
 
 ```yaml
-schema_version: 1
+schema_version: 2
 date: "YYYY-MM-DD"
 entries:
   - id: "2026-11-13T15-30-00Z-a1b2"   # unique within the day; UTC stamp + short suffix
     session_id: "sess-2026-11-13-a1b2" # stable id for this conversation
     session_started_at: "2026-11-13T18:23:00+03:00" # T0, if known; null/omit if unknown
+    project:
+      name: "my-app"            # basename of project_root
+      root: "/abs/path/to/my-app" # must match the git/workspace root used for the file path
+      # remote: "https://github.com/org/my-app"  # optional
     host: "cursor"              # cursor | claude-code | codex | gemini-cli | …
     timestamp: "2026-11-13T18:30:00+03:00"  # when the turn finished
     since_t0: "T0 + 0s"         # offset of this turn's START from T0
@@ -83,10 +102,13 @@ Field rules:
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `schema_version` | no | Optional; `1` for this schema |
+| `schema_version` | no | Prefer `2` (adds required `project`); omit only for legacy v1 files |
 | `id` | yes | UTC stamp + short suffix; unique within the file; may differ from the local `date` near midnight |
 | `session_id` | yes | Stable id for the conversation/session |
 | `session_started_at` | no | T0 timestamp with offset, or null/omit |
+| `project.name` | yes | Basename of the project root for this write |
+| `project.root` | yes | Absolute project root; must own the day file path |
+| `project.remote` | no | `git remote get-url origin` when known |
 | `host` | no | Host/agent name (`cursor`, `claude-code`, `codex`, `gemini-cli`, …) |
 | `timestamp` | yes | When the turn finished; include timezone offset |
 | `since_t0` | yes | Offset of this turn's start from T0, or `unknown` |
@@ -127,8 +149,17 @@ Field rules:
   T0 from the earliest entry in this day file with the same `session_id` and a
   known `session_started_at`; otherwise use `unknown`.
 - Do not mix unrelated sessions into one T0 timeline in the same day file. Use
-  `session_id` to distinguish sessions; if a day file would contain several
-  unrelated sessions, prefer separate files or keep their timelines separate.
+  `session_id` to distinguish conversations **inside one project**. Different
+  repositories get different day files via project-scoped paths — never merge
+  them into one log.
+
+### `project`
+
+- Required on every entry (`schema_version: 2`).
+- `name` = basename of the resolved project root; `root` = absolute path to
+  that root; optional `remote` = origin URL.
+- The day file path must be `<project.root>/session-ledger/YYYY-MM-DD.yaml`.
+- Full rules: `references/project-scope.md`.
 
 ### `duration_sec`
 
@@ -201,30 +232,36 @@ If the product exposes a clearer label (e.g. plan name), put that string instead
 
 ## Workflow (every turn)
 
-1. Derive today’s date → path `session-ledger/YYYY-MM-DD.yaml`.
-2. If the file is missing, create:
+1. Resolve **project root** for this session (`git rev-parse --show-toplevel`
+   from the chat’s workspace/`cwd`, or the host folder for this chat). Reject
+   `$HOME` and unrelated repos — see `references/project-scope.md`.
+2. Derive today’s date →
+   `<project_root>/session-ledger/YYYY-MM-DD.yaml`.
+3. If the file is missing, create:
 
    ```yaml
    # session-ledger daily log
-   schema_version: 1
+   schema_version: 2
    date: "YYYY-MM-DD"
    entries: []
    ```
 
-3. Determine session identity:
+4. Determine session identity:
    - Use the host’s conversation/session id when available.
    - Otherwise generate a stable id at the first logged turn (e.g.
      `sess-YYYY-MM-DD-<short suffix>`) and reuse it for the rest of the session.
    - Record `session_started_at` when known; otherwise omit it or use `null`.
-4. Gather fields from this turn. Prefer facts over guesses:
+5. Gather fields from this turn. Prefer facts over guesses:
+   - Set `project.name`, `project.root` (and `project.remote` when known) to
+     match the root from step 1. Abort if they would not match the file path.
    - Build `id` from the turn finish UTC time:
      `YYYY-MM-DDTHH-MM-SSZ-<4+ alphanumeric suffix>`.
    - Model / model_variant / cost / duration / since_t0 / tokens: use values
      from the host UI, provider response (`usage`), tooling, or user message.
    - For OpenRouter (and similar), follow the `cost` section above.
    - If unknown, set `unknown` / `null` — do not invent spend, duration, T0 offset, or token counts.
-5. Append the new object under `entries`.
-6. Keep the rest of the reply normal; logging is silent unless the user asked
+6. Append the new object under `entries`.
+7. Keep the rest of the reply normal; logging is silent unless the user asked
    about the ledger.
 
 ## Privacy
@@ -247,5 +284,6 @@ If the product exposes a clearer label (e.g. plan name), put that string instead
 
 - Example day file: `assets/day.example.yaml`
 - Machine-readable shape: `references/entry.schema.yaml`
+- Project-scoped paths: `references/project-scope.md`
 - OpenRouter cost + Management key: `references/openrouter-cost.md`
 - Automatic logging with host hooks: `references/host-hooks.md`

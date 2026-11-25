@@ -8,8 +8,10 @@ additionalProperties: false
 properties:
   schema_version:
     type: integer
-    const: 1
-    description: Ledger schema version. Omit for v1-compatible files.
+    enum: [1, 2]
+    description: >-
+      Ledger schema version. Prefer 2 (required project on each entry).
+      Version 1 files omit project; treat them as legacy.
   date:
     type: string
     pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
@@ -26,11 +28,32 @@ $defs:
     pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
     description: ISO-8601 timestamp with an explicit offset (Z or ±HH:MM).
 
+  project:
+    type: object
+    required: [name, root]
+    additionalProperties: false
+    properties:
+      name:
+        type: string
+        minLength: 1
+        description: Basename of the project root directory.
+      root:
+        type: string
+        minLength: 1
+        description: >-
+          Absolute path to the project root that owns this day file
+          (<root>/session-ledger/YYYY-MM-DD.yaml).
+      remote:
+        type: string
+        minLength: 1
+        description: Optional git remote URL (e.g. origin).
+
   entry:
     type: object
     required:
       - id
       - session_id
+      - project
       - timestamp
       - since_t0
       - duration_sec
@@ -56,6 +79,8 @@ $defs:
           - $ref: "#/$defs/timestamp"
           - type: "null"
         description: When the session started (T0), if known; null/omit if unknown.
+      project:
+        $ref: "#/$defs/project"
       host:
         type: string
         description: Host/agent that produced the entry (cursor, claude-code, codex, gemini-cli, …).
