@@ -8,8 +8,8 @@ additionalProperties: false
 properties:
   schema_version:
     type: integer
-    const: 1
-    description: Ledger schema version. Omit for v1-compatible files.
+    const: 2
+    description: Ledger schema version. Omit only for legacy v1 files.
   date:
     type: string
     pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
@@ -30,6 +30,7 @@ $defs:
     type: object
     required:
       - id
+      - turn_id
       - session_id
       - timestamp
       - since_t0
@@ -47,6 +48,10 @@ $defs:
         type: string
         pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[A-Za-z0-9]{4,}$"
         description: Unique within the day; UTC stamp plus a short suffix.
+      turn_id:
+        type: string
+        minLength: 1
+        description: Stable id of one finished turn; second delivery reuses it.
       session_id:
         type: string
         minLength: 1
@@ -66,7 +71,8 @@ $defs:
         description: >-
           Offset of this turn's start from T0 (session start), e.g.
           "T0 + 0s", "T0 + 20m50s", "T0 + 1h05m12s", bare "T0", or "unknown".
-        pattern: "^(T0|T0 \\+ (?:[1-9][0-9]*h(?:[0-5]?[0-9]m(?:[0-5]?[0-9]s)?)?|(?:[1-9]|[1-5][0-9])m(?:[0-5]?[0-9]s)?|(?:0|[1-9]|[1-5][0-9])s)|unknown)$"
+          Zero higher units and trailing zero units are omitted.
+        pattern: "^(T0|T0 \\+ (?:[1-9][0-9]*h(?:(?:0[1-9]|[1-5][0-9]|[1-9])m(?:(?:0[1-9]|[1-5][0-9]|[1-9])s)?)?|(?:[1-9]|[1-5][0-9])m(?:(?:0[1-9]|[1-5][0-9]|[1-9])s)?|(?:0|[1-9]|[1-5][0-9])s)|unknown)$"
       duration_sec:
         type: ["integer", "null"]
         minimum: 0

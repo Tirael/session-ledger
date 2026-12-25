@@ -47,6 +47,7 @@ session-ledger/YYYY-MM-DD.yaml
 | Поле | Смысл |
 | --- | --- |
 | `id` | Уникальный id записи (UTC stamp + suffix) |
+| `turn_id` | Стабильный id завершённого хода; повторная доставка использует тот же id |
 | `session_id` | Стабильный id беседы/сессии |
 | `timestamp` | Когда ход завершился (с часовым поясом) |
 | `since_t0` | Смещение старта хода от старта сессии, напр. `T0 + 35m12s` |
@@ -62,6 +63,11 @@ session-ledger/YYYY-MM-DD.yaml
 
 Опционально: `session_started_at`, `host`, `model_variant`, `tokens.cache_read`, `tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
 
+Запись берёт исключительную блокировку `session-ledger/.lock`, восстанавливает
+`session_id` и T0 из `session-ledger/.sessions.yaml` и прошлых файлов дня и
+пропускает `turn_id`, который уже есть в файле дня. Эталонный писатель:
+`skills/session-ledger/scripts/append_entry.py`.
+
 Стоимость **по ходу** — из `usage.cost` (или `total_cost` generation), не из
 `/activity` (там дневные агрегаты). Management key и хранение в `.env`:
 `skills/session-ledger/references/openrouter-cost.md` (секция `cost` в
@@ -76,8 +82,18 @@ session-ledger/YYYY-MM-DD.yaml
 
 - **YAML** — удобно фильтровать/сортировать по модели, таймлайну, длительности, токенам и стоимости.
 - Файлы за день **только дополняются** в `session-ledger/` — без привязки к IDE.
+- Запись держит `session-ledger/.lock`; `turn_id` отсекает повторную доставку.
 - `since_t0` = смещение старта хода от `T0`; `duration_sec` = длина этого хода.
 - `session_id` позволяет различать несколько бесед в одном файле дня.
+
+## Тесты
+
+```bash
+python3 -m unittest discover -s tests -v
+java -jar tla2tools.jar -config specs/LockedAppend.cfg specs/LockedAppend.tla
+```
+
+Ту же команду TLC нужно прогнать для остальных `specs/*.cfg`.
 
 ## Приватность
 
