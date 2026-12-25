@@ -8,3 +8,7 @@
 # TLC trace dumps
 specs/*_TTrace_*.tla
 specs/*.toolbox
+
+# Python bytecode from local test runs
+__pycache__/
+*.pyc
