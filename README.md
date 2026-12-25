@@ -51,6 +51,7 @@ Required fields per entry:
 | Field | Meaning |
 | --- | --- |
 | `id` | Unique entry id (UTC stamp + suffix) |
+| `turn_id` | Stable id of this finished turn; second delivery reuses it |
 | `session_id` | Stable conversation/session id |
 | `timestamp` | When the turn finished (with timezone offset) |
 | `since_t0` | Offset of this turn's start from session start, e.g. `T0 + 35m12s` |
@@ -67,6 +68,11 @@ Required fields per entry:
 Optional: `session_started_at`, `host`, `model_variant`, `tokens.cache_read`,
 `tokens.cache_write`, `cost.note`, `files_touched`, `tags`.
 
+Writes take an exclusive lock on `session-ledger/.lock`, recover `session_id`
+and T0 from `session-ledger/.sessions.yaml` and earlier day files, and skip a
+`turn_id` that is already in the day file. Reference writer:
+`skills/session-ledger/scripts/append_entry.py`.
+
 Prefer provider-billed **per-turn** cost (OpenRouter `usage.cost` / generation
 `total_cost`), not `/activity` aggregates. Management key setup and `.env`
 variable names: `skills/session-ledger/references/openrouter-cost.md`.
@@ -77,9 +83,19 @@ See `skills/session-ledger/assets/day.example.yaml` and `skills/session-ledger/r
 
 - **YAML** so you can filter/sort by model, timeline, duration, tokens, and cost.
 - **Append-only** daily files under `session-ledger/` — not tied to one IDE.
+- Writes hold `session-ledger/.lock`; `turn_id` dedupes a repeated delivery.
 - Structured turn metadata: models, variant, `since_t0`, duration, tokens, cost.
 - `since_t0` = offset of the turn start from `T0`; `duration_sec` = length of this turn.
 - `session_id` keeps multiple conversations in one day file distinguishable.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+java -jar tla2tools.jar -config specs/LockedAppend.cfg specs/LockedAppend.tla
+```
+
+Run the same TLC command for the other `specs/*.cfg` files.
 
 ## Privacy
 

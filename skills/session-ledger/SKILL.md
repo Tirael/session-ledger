@@ -18,6 +18,10 @@ timeline, how long it took, token use, and what it cost.
 
 Works with any Agent Skills–compatible host. Do not assume Cursor-only paths or UI.
 
+A reference writer that follows this protocol lives in
+`scripts/append_entry.py`. Prefer it from hooks. When writing by hand, follow
+the same lock, recovery, and dedupe steps.
+
 ## When to use
 
 - **At the end of each user turn while this skill is active** (loaded by the
@@ -35,11 +39,14 @@ Works with any Agent Skills–compatible host. Do not assume Cursor-only paths o
 - Directory (project root, host-agnostic): `session-ledger/`
 - File per calendar day (user timezone if known, else UTC date):
   `session-ledger/YYYY-MM-DD.yaml`
-- Create the directory and file if missing.
-- Append only — do not rewrite or reorder prior entries unless fixing a clear
-  error in the latest entry from this turn.
-- With several agents writing at once, append under a file lock or use one file
-  per session to avoid interleaved YAML.
+- Session registry (survives process restart): `session-ledger/.sessions.yaml`
+- Exclusive lock file: `session-ledger/.lock`
+- Create the directory and day file if missing, and only while holding the lock.
+- Append only. Rewrite the latest entry only when all of these hold: the lock
+  is held, the latest entry has this turn's `session_id` and `turn_id`, and the
+  rewrite fixes a clear error in that same entry.
+- Every write to a day file takes the exclusive lock first and releases it
+  after the write. Do not write unlocked, even for a single agent.
 - Do **not** write under `.cursor/` or other product-specific folders unless the
   user explicitly asks for a different path.
 
@@ -49,10 +56,11 @@ Each file is a YAML document with top-level `date` and `entries` (and optional
 `schema_version`). Append one object:
 
 ```yaml
-schema_version: 1
+schema_version: 2
 date: "YYYY-MM-DD"
 entries:
   - id: "2026-11-13T15-30-00Z-a1b2"   # unique within the day; UTC stamp + short suffix
+    turn_id: "turn-2026-11-13T15-23-00Z" # stable id of this finished turn; dedupe key
     session_id: "sess-2026-11-13-a1b2" # stable id for this conversation
     session_started_at: "2026-11-13T18:23:00+03:00" # T0, if known; null/omit if unknown
     host: "cursor"              # cursor | claude-code | codex | gemini-cli | …
@@ -83,8 +91,9 @@ Field rules:
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `schema_version` | no | Optional; `1` for this schema |
+| `schema_version` | no | Optional; `2` for this schema |
 | `id` | yes | UTC stamp + short suffix; unique within the file; may differ from the local `date` near midnight |
+| `turn_id` | yes | Stable id of this finished turn; unique per turn; second delivery of the same turn reuses it |
 | `session_id` | yes | Stable id for the conversation/session |
 | `session_started_at` | no | T0 timestamp with offset, or null/omit |
 | `host` | no | Host/agent name (`cursor`, `claude-code`, `codex`, `gemini-cli`, …) |
@@ -106,6 +115,16 @@ Field rules:
 | `files_touched` | no | Edited paths only |
 | `tags` | no | Sparse keywords |
 
+### `turn_id`
+
+- Identifies one finished user turn. The skill and a host hook must write the
+  same `turn_id` for that turn.
+- Prefer a host turn or message id when the host exposes one.
+- Otherwise build `turn_id` from `session_id` and the turn start timestamp:
+  `<session_id>:<turn-start-utc>`.
+- Before appending, read the day file under the lock. If any entry already has
+  this `turn_id`, skip the append.
+
 ### `since_t0`
 
 - String mark of where this turn **starts** on the session timeline.
@@ -122,10 +141,15 @@ Field rules:
   To get the finish offset, add `duration_sec`.
 - Always use the literal prefix `T0 + ` (space around `+`) except for bare `T0`.
 - Omit zero higher units (`T0 + 5m`, not `T0 + 0h5m0s`). Use whole seconds only.
+  Do not write trailing zero units (`T0 + 1m0s`).
 - If session start is unknown, set `since_t0: unknown` — do not invent.
-- If the host does not expose session start but does expose a session id, derive
-  T0 from the earliest entry in this day file with the same `session_id` and a
-  known `session_started_at`; otherwise use `unknown`.
+- Recover T0 in this order, and stop at the first hit:
+  1. Host `session_started_at`
+  2. `session-ledger/.sessions.yaml` for this conversation key
+  3. Earliest entry with the same `session_id` and a known `session_started_at`
+     in today's day file, then yesterday's, then older `YYYY-MM-DD.yaml` files
+- When T0 is known, write `session_started_at` on the entry and in the session
+  registry. Later turns need that value after a restart or a date change.
 - Do not mix unrelated sessions into one T0 timeline in the same day file. Use
   `session_id` to distinguish sessions; if a day file would contain several
   unrelated sessions, prefer separate files or keep their timelines separate.
@@ -201,30 +225,46 @@ If the product exposes a clearer label (e.g. plan name), put that string instead
 
 ## Workflow (every turn)
 
-1. Derive today’s date → path `session-ledger/YYYY-MM-DD.yaml`.
-2. If the file is missing, create:
+1. Derive today's date and yesterday's date. Day path:
+   `session-ledger/YYYY-MM-DD.yaml`.
+2. Create `session-ledger/` if needed. Acquire an exclusive lock on
+   `session-ledger/.lock` (POSIX `flock`, or the host equivalent). Hold it
+   until step 8. If the lock cannot be taken, retry; do not write unlocked.
+3. Under the lock, if the day file is missing, create:
 
    ```yaml
    # session-ledger daily log
-   schema_version: 1
+   schema_version: 2
    date: "YYYY-MM-DD"
    entries: []
    ```
 
-3. Determine session identity:
-   - Use the host’s conversation/session id when available.
-   - Otherwise generate a stable id at the first logged turn (e.g.
-     `sess-YYYY-MM-DD-<short suffix>`) and reuse it for the rest of the session.
-   - Record `session_started_at` when known; otherwise omit it or use `null`.
-4. Gather fields from this turn. Prefer facts over guesses:
+   Re-check existence after the lock. Another writer may have created the file
+   while this turn waited.
+4. Determine the conversation key and session identity:
+   - Conversation key: host session/conversation id when available; otherwise
+     an explicit key from the user or host; otherwise `local` for one active
+     conversation in this project.
+   - `session_id`: host session id when available; otherwise the `session_id`
+     stored in `session-ledger/.sessions.yaml` for this conversation key;
+     otherwise generate a stable id (e.g. `sess-YYYY-MM-DD-<short suffix>`).
+   - Write the mapping back to `.sessions.yaml` before appending the entry.
+5. Recover T0 with the order in `since_t0`. When T0 is known, keep
+   `session_started_at` on the registry row and on the new entry.
+6. Gather the remaining fields from this turn. Prefer facts over guesses:
    - Build `id` from the turn finish UTC time:
      `YYYY-MM-DDTHH-MM-SSZ-<4+ alphanumeric suffix>`.
+   - Build `turn_id` as described above.
    - Model / model_variant / cost / duration / since_t0 / tokens: use values
      from the host UI, provider response (`usage`), tooling, or user message.
    - For OpenRouter (and similar), follow the `cost` section above.
    - If unknown, set `unknown` / `null` — do not invent spend, duration, T0 offset, or token counts.
-5. Append the new object under `entries`.
-6. Keep the rest of the reply normal; logging is silent unless the user asked
+7. Read the day file again under the lock. If `turn_id` is already present,
+   skip the append. Otherwise append the new object under `entries`. To fix a
+   clear error in this turn's entry, rewrite only that entry, and only when it
+   is still the latest entry and its `session_id` plus `turn_id` match.
+8. Release the lock.
+9. Keep the rest of the reply normal; logging is silent unless the user asked
    about the ledger.
 
 ## Privacy
@@ -249,3 +289,4 @@ If the product exposes a clearer label (e.g. plan name), put that string instead
 - Machine-readable shape: `references/entry.schema.yaml`
 - OpenRouter cost + Management key: `references/openrouter-cost.md`
 - Automatic logging with host hooks: `references/host-hooks.md`
+- Reference writer: `scripts/append_entry.py`
